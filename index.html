@@ -167,6 +167,8 @@
   .stage.done .lbl{color:var(--ink);}
   .stage .time{font-size:12px;color:var(--muted);margin-top:2px;}
   .undo-link{font-size:11px;color:var(--rose);cursor:pointer;margin-top:3px;font-weight:700;}
+  .manual-time-link{font-size:13px;color:var(--muted);cursor:pointer;font-weight:700;}
+  .manual-time-link:hover{color:var(--primary);text-decoration:underline;}
   .undo-link:hover{text-decoration:underline;}
   .stage .bar{
     position:absolute;top:6px;right:50%;width:100%;height:2px;background:var(--line);z-index:-1;
@@ -255,6 +257,7 @@
     cursor:pointer;line-height:1;
   }
   .name-chip .x:hover{background:var(--rose);color:#fff;}
+  .name-chip.off-shift{background:#F1F2F1;color:var(--muted);opacity:.75;}
 
   .pick-group{display:flex;flex-wrap:wrap;gap:8px;}
   .pick-btn{
@@ -296,10 +299,10 @@
     </div>
     <div class="field">
       <label>كلمة المرور</label>
-      <input type="password" id="loginPassword" placeholder="كلمة المرور">
+      <input type="password" id="loginPassword" placeholder="كلمة المرور" onkeydown="if(event.key==='Enter') doLogin()">
     </div>
     <p id="loginError" style="color:var(--rose);font-size:13px;display:none;margin:0 0 12px;"></p>
-    <button class="btn-primary" style="width:100%;padding:12px;" onclick="doLogin()">دخول</button>
+    <button class="btn-primary" id="loginBtn" style="width:100%;padding:12px;" onclick="doLogin()">دخول</button>
     <details style="margin-top:18px;">
       <summary style="cursor:pointer;font-size:13px;color:var(--muted);">أول استخدام؟ إنشاء حساب الصيدلية الأساسي</summary>
       <div style="margin-top:12px;">
@@ -463,6 +466,7 @@
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <button class="btn-ghost rose-text" onclick="clearCustomers()">🗑 حذف جميع بيانات العملاء</button>
           <button class="btn-ghost rose-text" id="undoImportBtn" style="display:none;" onclick="undoLastImport()">↩ تراجع عن آخر استيراد</button>
+          <button class="btn-ghost" onclick="fixExistingPhoneNumbers()">🔧 إصلاح أرقام التليفونات الناقصة</button>
         </div>
         <div style="display:flex;gap:10px;">
           <button class="btn-ghost" onclick="closeImport()">إلغاء</button>
@@ -529,10 +533,15 @@
         <label style="display:block;font-size:13px;font-weight:700;color:var(--muted);margin-bottom:8px;">🛵 مندوبو التوصيل</label>
         <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
           <input type="text" id="newDeliveryName" placeholder="اسم مندوب التوصيل" style="padding:9px 12px;border-radius:10px;border:1px solid var(--line);font-family:inherit;">
+          <select id="newDeliveryType" style="padding:9px 12px;border-radius:10px;border:1px solid var(--line);font-family:inherit;">
+            <option value="motorcycle">🏍 موتوسيكل</option>
+            <option value="foot">🚶 رجل</option>
+          </select>
           <input type="text" id="newDeliveryUsername" placeholder="اسم المستخدم (بالإنجليزي)" style="padding:9px 12px;border-radius:10px;border:1px solid var(--line);font-family:inherit;" class="data">
           <input type="password" id="newDeliveryPassword" placeholder="كلمة المرور" style="padding:9px 12px;border-radius:10px;border:1px solid var(--line);font-family:inherit;">
           <button class="btn-primary" onclick="addDeliveryPerson()">إضافة مندوب وإنشاء حسابه</button>
         </div>
+        <p class="hint" style="margin:-4px 0 10px;">دوس على اسم المندوب في القايمة تحت عشان تحدد هل هو على الشيفت دلوقتي أو لأ.</p>
         <div id="deliveryChipList" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
       </div>
     </div>
@@ -602,7 +611,7 @@ function initRealtimeSync(){
   }, err => console.error('doctors sync error', err));
 
   onSnapshot(collection(db, 'deliveryPeople'), snap => {
-    data.deliveryPeople = snap.docs.map(d => d.id);
+    data.deliveryPeople = snap.docs.map(d => ({ name: d.id, ...d.data() }));
     if(!isEditingCard()) render();
     if(document.getElementById('settingsOverlay').classList.contains('show')) renderChipLists();
   }, err => console.error('delivery sync error', err));
@@ -696,7 +705,8 @@ function renderCard(o){
     const nextStage = STAGES.find(s => !o[s.key]);
     if(nextStage){
       const isRose = nextStage.key === 'outAt';
-      statusHtml = `<button class="step-btn ${isRose?'rose':''}" onclick="advance('${o.id}','${nextStage.key}')">تسجيل: ${nextStage.label}</button>`;
+      statusHtml = `<button class="step-btn ${isRose?'rose':''}" onclick="advance('${o.id}','${nextStage.key}')">تسجيل: ${nextStage.label}</button>
+        <span class="manual-time-link" onclick="manualTimeEntry('${o.id}','${nextStage.key}')">🕐 تحديد وقت يدويًا</span>`;
     } else {
       statusHtml = `<span class="done-tag">✓ تم تسليم الطلب</span>`;
     }
@@ -707,7 +717,7 @@ function renderCard(o){
     : `<button class="btn-ghost rose-text" onclick="toggleCancelOrder('${o.id}')">✕ إلغاء الطلب</button>`;
 
   const actionsHtml = `
-    <div style="display:flex;gap:8px;flex-wrap:wrap;">${statusHtml}</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">${statusHtml}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       <button class="btn-ghost" onclick="openEditOrder('${o.id}')">✏ تعديل</button>
       ${cancelBtnHtml}
@@ -727,11 +737,17 @@ function renderCard(o){
     badge2 = `<span class="duration-badge muted">🛵 الخروج ← الدخول: —</span>`;
   }
 
-  const deliveryPickerHtml = data.deliveryPeople.length
-    ? data.deliveryPeople.map(n =>
-        `<button type="button" class="pick-btn ${o.deliveryName===n?'selected':''}" onclick="updateDeliveryName('${o.id}','${escapeHtml(n).replace(/'/g,"\\'")}')">${escapeHtml(n)}</button>`
-      ).join('')
-    : `<span class="pick-empty">لا يوجد مندوبو توصيل مضافون — أضفهم من "⚙ الأطباء ومندوبو التوصيل"</span>`;
+  const onShiftDelivery = data.deliveryPeople.filter(p => p.onShift !== false);
+  const typeIcon = t => t === 'motorcycle' ? '🏍' : '🚶';
+  const activeCountFor = name => data.orders.filter(x => x.deliveryName === name && !x.cancelled && !x.deliveredAt).length;
+  const sortedDelivery = [...onShiftDelivery].sort((a,b) => activeCountFor(a.name) - activeCountFor(b.name));
+  const deliveryPickerHtml = sortedDelivery.length
+    ? sortedDelivery.map(p => {
+        const count = activeCountFor(p.name);
+        const tag = count === 0 ? ' <span style="opacity:.75;font-size:11px;">⭐ متاح</span>' : ` <span style="opacity:.75;font-size:11px;">(${count})</span>`;
+        return `<button type="button" class="pick-btn ${o.deliveryName===p.name?'selected':''}" onclick="updateDeliveryName('${o.id}','${escapeHtml(p.name).replace(/'/g,"\\'")}')">${typeIcon(p.type)} ${escapeHtml(p.name)}${tag}</button>`;
+      }).join('')
+    : `<span class="pick-empty">لا يوجد مندوبو توصيل على الشيفت دلوقتي — راجع "⚙ الأطباء ومندوبو التوصيل"</span>`;
 
   return `<div class="order-card ${o.cancelled?'cancelled':''}">
     <div class="order-top">
@@ -836,6 +852,27 @@ async function undoStage(orderId, stageKey){
   }
 }
 
+async function manualTimeEntry(orderId, stageKey){
+  const o = data.orders.find(x => x.id.toString() === orderId.toString());
+  if(!o) return;
+  const now = new Date();
+  const pad = n => String(n).padStart(2,'0');
+  const defaultVal = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const input = prompt('أدخل الوقت بالصيغة: YYYY-MM-DD HH:MM', defaultVal);
+  if(!input) return;
+  const parsed = new Date(input.trim().replace(' ', 'T'));
+  if(isNaN(parsed.getTime())){ alert('صيغة الوقت غير صحيحة.'); return; }
+  const ts = parsed.getTime();
+  o[stageKey] = ts;
+  render();
+  try{
+    await window.fb.updateDoc(window.fb.doc(window.db, 'orders', o.id), {[stageKey]: ts});
+  }catch(e){
+    console.error(e);
+    alert('تعذّر تسجيل الوقت — يرجى التأكد من الاتصال بالإنترنت.');
+  }
+}
+
 // New order modal
 function openNewOrder(){
   document.getElementById('ordName').value = '';
@@ -912,6 +949,52 @@ function selectEditDoctor(name, btnEl){
     btnEl.classList.add('selected');
   }
 }
+function fixEgyptianPhone_(raw){
+  if(!raw) return raw;
+  let digits = String(raw).replace(/\D/g, '');
+  if(!digits) return String(raw).trim();
+  if(digits.startsWith('0020')) digits = digits.slice(4);
+  else if(digits.startsWith('20') && digits.length === 12) digits = digits.slice(2);
+  if(digits.length === 10 && digits[0] === '1') digits = '0' + digits;
+  return digits;
+}
+
+async function fixExistingPhoneNumbers(){
+  const customerFixes = data.customers
+    .map(c => ({ ref: c, fixed: fixEgyptianPhone_(c.phone) }))
+    .filter(x => x.fixed && x.fixed !== x.ref.phone);
+  const orderFixes = data.orders
+    .map(o => ({ ref: o, fixed: fixEgyptianPhone_(o.phone) }))
+    .filter(x => x.fixed && x.fixed !== x.ref.phone);
+
+  const total = customerFixes.length + orderFixes.length;
+  if(total === 0){
+    alert('كل أرقام التليفونات سليمة، مفيش حاجة محتاجة إصلاح.');
+    return;
+  }
+  if(!confirm(`هيتم إصلاح ${customerFixes.length} رقم في بيانات العملاء و${orderFixes.length} رقم في الطلبات (بإضافة الصفر الناقص في الأول). متأكد؟`)) return;
+
+  try{
+    const { doc, writeBatch } = window.fb;
+    for(let i = 0; i < customerFixes.length; i += 400){
+      const chunk = customerFixes.slice(i, i + 400);
+      const wb = writeBatch(window.db);
+      chunk.forEach(x => wb.update(doc(window.db, 'customers', x.ref.id), {phone: x.fixed}));
+      await wb.commit();
+    }
+    for(let i = 0; i < orderFixes.length; i += 400){
+      const chunk = orderFixes.slice(i, i + 400);
+      const wb = writeBatch(window.db);
+      chunk.forEach(x => wb.update(doc(window.db, 'orders', x.ref.id), {phone: x.fixed}));
+      await wb.commit();
+    }
+    alert(`تم إصلاح ${total} رقم تليفون بنجاح.`);
+  }catch(e){
+    console.error(e);
+    alert('حصل خطأ أثناء الإصلاح — يرجى التأكد من الاتصال بالإنترنت والمحاولة مرة أخرى.');
+  }
+}
+
 async function saveEditOrder(){
   const id = document.getElementById('editOrderId').value;
   const o = data.orders.find(x => x.id.toString() === id.toString());
@@ -921,7 +1004,7 @@ async function saveEditOrder(){
 
   const updates = {
     customerName: name,
-    phone: document.getElementById('editOrdPhone').value.trim(),
+    phone: fixEgyptianPhone_(document.getElementById('editOrdPhone').value.trim()),
     area: document.getElementById('editOrdArea').value.trim(),
     street: document.getElementById('editOrdStreet').value.trim(),
     price: document.getElementById('editOrdPrice').value.trim(),
@@ -975,7 +1058,7 @@ document.addEventListener('click', (e) => {
 
 async function saveOrder(){
   const name = document.getElementById('ordName').value.trim();
-  const phone = document.getElementById('ordPhone').value.trim();
+  const phone = fixEgyptianPhone_(document.getElementById('ordPhone').value.trim());
   const area = document.getElementById('ordArea').value.trim();
   const street = document.getElementById('ordStreet').value.trim();
   const price = document.getElementById('ordPrice').value.trim();
@@ -1206,6 +1289,7 @@ async function confirmImport(){
         rec[role] = (row[idx] || '').trim();
       }
     });
+    if(rec.phone) rec.phone = fixEgyptianPhone_(rec.phone);
     if(!rec.name) return;
     const key = rec.name + '|' + rec.phone;
     if(existingKeys.has(key) || seen.has(key)) return;
@@ -1364,9 +1448,34 @@ function renderChipLists(){
   doctorsEl.innerHTML = data.doctors.length
     ? data.doctors.map(n => `<span class="name-chip">${escapeHtml(n)}<span class="x" onclick="removeDoctor('${escapeHtml(n).replace(/'/g,"\\'")}')">×</span></span>`).join('')
     : `<span class="pick-empty">لا يوجد أطباء مضافون بعد</span>`;
+
+  const typeIcon = t => t === 'motorcycle' ? '🏍' : '🚶';
   deliveryEl.innerHTML = data.deliveryPeople.length
-    ? data.deliveryPeople.map(n => `<span class="name-chip">${escapeHtml(n)}<span class="x" onclick="removeDeliveryPerson('${escapeHtml(n).replace(/'/g,"\\'")}')">×</span></span>`).join('')
+    ? data.deliveryPeople.map(p => {
+        const onShift = p.onShift !== false;
+        const safeName = escapeHtml(p.name).replace(/'/g,"\\'");
+        return `<span class="name-chip ${onShift?'':'off-shift'}">
+          <span onclick="toggleShift('${safeName}')" style="cursor:pointer;" title="${onShift?'على الشيفت — دوس عشان تخرجه':'مش على الشيفت — دوس عشان تدخله'}">
+            ${onShift?'🟢':'⚪'} ${typeIcon(p.type)} ${escapeHtml(p.name)}
+          </span>
+          <span class="x" onclick="removeDeliveryPerson('${safeName}')">×</span>
+        </span>`;
+      }).join('')
     : `<span class="pick-empty">لا يوجد مندوبو توصيل مضافون بعد</span>`;
+}
+async function toggleShift(name){
+  const p = data.deliveryPeople.find(x => x.name === name);
+  if(!p) return;
+  const newVal = !(p.onShift !== false);
+  p.onShift = newVal;
+  renderChipLists();
+  render();
+  try{
+    await window.fb.updateDoc(window.fb.doc(window.db, 'deliveryPeople', name), {onShift: newVal});
+  }catch(e){
+    console.error(e);
+    alert('تعذّر تحديث حالة الشيفت — يرجى التأكد من الاتصال بالإنترنت.');
+  }
 }
 async function addDoctor(){
   const input = document.getElementById('newDoctorName');
@@ -1390,9 +1499,11 @@ function usernameToEmail_(username){
 
 async function addDeliveryPerson(){
   const nameInput = document.getElementById('newDeliveryName');
+  const typeInput = document.getElementById('newDeliveryType');
   const userInput = document.getElementById('newDeliveryUsername');
   const passInput = document.getElementById('newDeliveryPassword');
   const name = nameInput.value.trim();
+  const type = typeInput.value;
   const username = userInput.value.trim();
   const password = passInput.value;
   if(!name || !username || !password){
@@ -1411,9 +1522,9 @@ async function addDeliveryPerson(){
     await signOut(secondaryAuth); // نقفل الجلسة المؤقتة دي، مش هتأثر على جلسة المدير
 
     await window.fb.setDoc(window.fb.doc(window.db, 'users', uid), {role:'delivery', name, username});
-    await window.fb.setDoc(window.fb.doc(window.db, 'deliveryPeople', name), {name, uid, username});
+    await window.fb.setDoc(window.fb.doc(window.db, 'deliveryPeople', name), {name, uid, username, type, onShift:true});
 
-    if(!data.deliveryPeople.includes(name)) data.deliveryPeople.push(name);
+    if(!data.deliveryPeople.find(p => p.name === name)) data.deliveryPeople.push({name, type, onShift:true, uid, username});
     nameInput.value = ''; userInput.value = ''; passInput.value = '';
     renderChipLists();
     alert(`تم إنشاء حساب المندوب "${name}" بنجاح. اسم المستخدم: ${username}`);
@@ -1426,7 +1537,7 @@ async function addDeliveryPerson(){
   }
 }
 async function removeDeliveryPerson(name){
-  data.deliveryPeople = data.deliveryPeople.filter(n => n !== name);
+  data.deliveryPeople = data.deliveryPeople.filter(p => p.name !== name);
   renderChipLists();
   try{ await window.fb.deleteDoc(window.fb.doc(window.db, 'deliveryPeople', name)); }
   catch(e){ console.error(e); alert('تعذّر حذف مندوب التوصيل — يرجى التأكد من الاتصال بالإنترنت.'); }
@@ -1442,12 +1553,31 @@ async function doLogin(){
   const username = document.getElementById('loginUsername').value.trim();
   const password = document.getElementById('loginPassword').value;
   if(!username || !password){ showLoginError('من فضلك أدخل اسم المستخدم وكلمة المرور.'); return; }
+
+  if(!window.fbAuth || !window.db){
+    showLoginError('التطبيق لسه بيحمّل... من فضلك استنى ثانيتين وحاول تاني. لو المشكلة استمرت، تأكد من الاتصال بالإنترنت.');
+    return;
+  }
+
+  const btn = document.getElementById('loginBtn');
+  if(btn){ btn.disabled = true; btn.textContent = 'جاري الدخول...'; }
+
   try{
     const { auth, signInWithEmailAndPassword } = window.fbAuth;
     await signInWithEmailAndPassword(auth, usernameToEmail_(username), password);
   }catch(e){
-    console.error(e);
-    showLoginError('اسم المستخدم أو كلمة المرور غير صحيحة.');
+    console.error('login error:', e.code, e.message);
+    if(e.code === 'auth/user-not-found' || e.code === 'auth/wrong-password' || e.code === 'auth/invalid-credential'){
+      showLoginError('اسم المستخدم أو كلمة المرور غير صحيحة.');
+    } else if(e.code === 'auth/network-request-failed'){
+      showLoginError('تعذّر الاتصال بالإنترنت. تأكد من اتصالك وحاول تاني.');
+    } else if(e.code === 'auth/too-many-requests'){
+      showLoginError('محاولات كتير غلط. استنى شوية وحاول تاني.');
+    } else {
+      showLoginError('حصل خطأ غير متوقع (' + (e.code||e.message) + '). جرّب تاني.');
+    }
+  } finally {
+    if(btn){ btn.disabled = false; btn.textContent = 'دخول'; }
   }
 }
 async function bootstrapAdmin(){
